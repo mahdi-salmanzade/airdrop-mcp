@@ -43,8 +43,8 @@ let tools: [Tool] = [
     ),
     Tool(
         name: "airdrop_list_devices",
-        description: "List the nearby devices this Mac can AirDrop to right now. Briefly opens the system AirDrop "
-            + "panel on screen to discover them, then closes it; nothing is sent. Devices appear only while they "
+        description: "List the nearby devices this Mac can AirDrop to right now. Nothing is shown on screen and "
+            + "nothing is sent. Devices appear only while they "
             + "are unlocked, nearby and willing to receive from this Mac.",
         inputSchema: [
             "type": "object",
@@ -62,8 +62,8 @@ let tools: [Tool] = [
     ),
     Tool(
         name: "airdrop_send",
-        description: "Send files or folders to a nearby device over AirDrop. Opens the system AirDrop panel, "
-            + "picks the device by name and waits for the result. Returns a state: 'completed', 'failed', "
+        description: "Send files or folders to a nearby device over AirDrop, without showing anything on "
+            + "screen. Picks the device by name and waits for the result. Returns a state: 'completed', 'failed', "
             + "'cancelled', 'sending' (still waiting, usually for the recipient to tap Accept; poll "
             + "airdrop_transfer_status), or 'code_required' (the receiving device shows a one-time AirDrop code; "
             + "ask the user for it and call airdrop_submit_code). Only send to a device the user named or confirmed.",
@@ -147,7 +147,7 @@ let tools: [Tool] = [
     ),
     Tool(
         name: "airdrop_cancel",
-        description: "Cancel the transfer in progress and close the AirDrop panel.",
+        description: "Cancel the transfer in progress.",
         inputSchema: ["type": "object", "properties": [String: Any]()],
         handler: { _ in await controller.cancel() }
     ),
@@ -164,8 +164,8 @@ let tools: [Tool] = [
 let server = MCPServer(
     name: "airdrop-mcp",
     version: serverVersion,
-    instructions: "Sends files from this Mac to nearby Apple devices over AirDrop by driving the system "
-        + "AirDrop panel, which appears on screen while a tool runs. Typical flow: airdrop_list_devices, then "
+    instructions: "Sends files from this Mac to nearby Apple devices over AirDrop. It drives the system "
+        + "AirDrop panel but keeps it invisible, so nothing appears on screen. Typical flow: airdrop_list_devices, then "
         + "airdrop_send. If the result state is 'code_required', ask the user for the code shown on the receiving "
         + "device and call airdrop_submit_code. If it is 'sending', the recipient probably has to tap Accept: "
         + "poll airdrop_transfer_status. Requires macOS Accessibility permission; airdrop_status explains how to "
@@ -174,8 +174,9 @@ let server = MCPServer(
 )
 
 // The AirDrop panel is AppKit UI, so the process runs as a windowless app:
-// no Dock icon, no menu bar, just a run loop for the panel to live on.
+// no Dock icon, no menu bar, just a run loop for the (invisible) panel to live on.
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+PanelHiding.install()
 server.start(onEOF: { exit(0) })
 app.run()

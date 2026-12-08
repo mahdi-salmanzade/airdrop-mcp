@@ -330,7 +330,7 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
         codeAttempts = 0
         recipientStatus = nil
         phase = .panelOpen
-        NSApp.activate(ignoringOtherApps: true)
+        if !PanelHiding.enabled { NSApp.activate(ignoringOtherApps: true) }
         service.perform(withItems: shareItems)
     }
 
