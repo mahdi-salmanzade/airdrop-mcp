@@ -19,6 +19,7 @@ struct PanelSnapshot {
     var buttons: [AXNode] = []
     var texts: [String] = []
 
+    private static let recipientIdentifier = "dd.nodeBody"
     private static let chromeSubroles: Set<String> = [
         "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton", "AXToolbarButton",
     ]
@@ -41,7 +42,19 @@ struct PanelSnapshot {
                     snapshot.buttons.append(node)
                 }
             }
-            collectDevices(in: window, into: &snapshot.devices)
+        }
+        // Recipients carry a stable identifier in the system panel. The looser
+        // structural search is a fallback for releases where that changes.
+        for window in snapshot.windows {
+            window.walk { node in
+                guard node.identifier == recipientIdentifier, node.isPressable, let name = node.texts.first,
+                      !snapshot.devices.contains(where: { $0.name == name }) else { return }
+                snapshot.devices.append(
+                    Device(name: name, detail: node.texts.dropFirst().joined(separator: " · "), node: node))
+            }
+        }
+        if snapshot.devices.isEmpty {
+            snapshot.windows.forEach { collectDevices(in: $0, into: &snapshot.devices) }
         }
         return snapshot
     }
@@ -91,6 +104,8 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
     private var failure: String?
     private var panelText: [String] = []
     private var codeAttempts = 0
+    /// The progress text the panel shows next to the chosen recipient.
+    private var recipientStatus: String?
     private var preexistingServicePIDs: Set<pid_t> = []
     /// Bumped whenever a panel is opened or closed, so a monitor loop from an
     /// earlier operation can tell that it has been superseded.
@@ -142,13 +157,13 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
         return result
     }
 
-    func send(paths: [String], urls: [String], device query: String,
+    func send(paths: [String], device query: String,
               deviceWait: Double, timeout: Double) async throws -> [String: Any] {
         try requireAccessibility()
         guard phase != .sending && phase != .codeRequired else {
             throw ToolError("Another transfer is in progress. Wait for it to finish or call airdrop_cancel first.")
         }
-        let (shareItems, descriptions) = try Self.resolveItems(paths: paths, urls: urls)
+        let (shareItems, descriptions) = try Self.resolveItems(paths: paths)
         try beginOperation()
         defer { operationInFlight = false }
 
@@ -313,6 +328,7 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
         failure = nil
         panelText = []
         codeAttempts = 0
+        recipientStatus = nil
         phase = .panelOpen
         NSApp.activate(ignoringOtherApps: true)
         service.perform(withItems: shareItems)
@@ -364,13 +380,15 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
         while Date() < deadline, myGeneration == generation, phase == .sending {
             let current = await snapshot()
             guard myGeneration == generation, phase == .sending else { break }
+            if debugLogging && current.texts != panelText { log("panel: \(current.texts.joined(separator: " | "))") }
             panelText = current.texts
 
             if !current.codeFields.isEmpty {
                 phase = .codeRequired
                 return
             }
-            if let outcome = Self.outcome(in: current.texts, ignoring: items + [target ?? ""]) {
+            if let status = Self.recipientStatus(of: target, in: current.devices) { recipientStatus = status }
+            if let recipientStatus, let outcome = Self.outcome(of: recipientStatus) {
                 phase = outcome.phase
                 failure = outcome.failure
                 break
@@ -379,24 +397,32 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
             if pollsWithoutPanel >= 4 {
                 phase = .failed
                 failure = "The AirDrop panel closed before the transfer was confirmed."
+                    + (recipientStatus.map { " Last status shown: \($0)." } ?? "")
                 break
             }
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(nanoseconds: 400_000_000)
         }
         if myGeneration == generation, !phase.isActive { closePanel() }
     }
 
-    /// Reads a finished state off the panel's status text. The delegate
-    /// callbacks are the primary signal; this covers panels that sit on a final
-    /// screen until dismissed. English only.
-    private static func outcome(in texts: [String], ignoring: [String]) -> (phase: Phase, failure: String?)? {
-        for text in texts where !ignoring.contains(text) {
-            let status = text.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".…! "))
-            if status == "sent" { return (.completed, nil) }
-            if status == "declined" { return (.failed, "The recipient declined the transfer.") }
-            if status == "failed" || status == "transfer failed" || status == "cancelled" || status == "canceled" {
-                return (.failed, text)
-            }
+    /// The panel shows progress in the recipient's own label: "Sam’s iPhone"
+    /// becomes "Sam’s iPhone, Waiting…" and then "Sam’s iPhone, Sent".
+    private static func recipientStatus(of target: String?, in devices: [Device]) -> String? {
+        guard let target else { return nil }
+        let prefix = target + ", "
+        guard let label = devices.map(\.name).first(where: { $0.hasPrefix(prefix) }) else { return nil }
+        return String(label.dropFirst(prefix.count))
+    }
+
+    /// Maps a recipient status to a finished state, or nil while it is still
+    /// in progress. The words are English; on other system languages the raw
+    /// status is still reported so the agent can read it.
+    private static func outcome(of status: String) -> (phase: Phase, failure: String?)? {
+        let word = status.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".…! "))
+        if word == "sent" { return (.completed, nil) }
+        if word == "declined" { return (.failed, "The recipient declined the transfer.") }
+        if word.contains("fail") || word.contains("cancel") || word.contains("not delivered") {
+            return (.failed, "AirDrop reported: \(status)")
         }
         return nil
     }
@@ -405,6 +431,7 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
         var result: [String: Any] = ["state": phase.rawValue]
         if let target { result["device"] = target }
         if !items.isEmpty { result["items"] = items }
+        if let recipientStatus { result["status_shown"] = recipientStatus }
         if let failure { result["error"] = failure }
         if phase.isActive && !panelText.isEmpty { result["panel_text"] = panelText }
         switch phase {
@@ -442,7 +469,7 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
         operationInFlight = true
     }
 
-    private static func resolveItems(paths: [String], urls: [String]) throws -> ([Any], [String]) {
+    private static func resolveItems(paths: [String]) throws -> ([Any], [String]) {
         var shareItems: [Any] = []
         var descriptions: [String] = []
         for path in paths {
@@ -454,15 +481,7 @@ final class AirDropController: NSObject, NSSharingServiceDelegate {
             shareItems.append(URL(fileURLWithPath: expanded))
             descriptions.append(expanded)
         }
-        for string in urls {
-            guard let url = URL(string: string), let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https" else {
-                throw ToolError("Not an http(s) URL: \(string)")
-            }
-            shareItems.append(url)
-            descriptions.append(string)
-        }
-        guard !shareItems.isEmpty else { throw ToolError("Give at least one file path or URL to send.") }
+        guard !shareItems.isEmpty else { throw ToolError("Give at least one file path to send.") }
         return (shareItems, descriptions)
     }
 

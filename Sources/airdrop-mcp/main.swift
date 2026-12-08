@@ -62,7 +62,7 @@ let tools: [Tool] = [
     ),
     Tool(
         name: "airdrop_send",
-        description: "Send files and/or web links to a nearby device over AirDrop. Opens the system AirDrop panel, "
+        description: "Send files or folders to a nearby device over AirDrop. Opens the system AirDrop panel, "
             + "picks the device by name and waits for the result. Returns a state: 'completed', 'failed', "
             + "'cancelled', 'sending' (still waiting, usually for the recipient to tap Accept; poll "
             + "airdrop_transfer_status), or 'code_required' (the receiving device shows a one-time AirDrop code; "
@@ -79,10 +79,6 @@ let tools: [Tool] = [
                     "type": "array", "items": ["type": "string"],
                     "description": "Absolute paths of files or folders to send.",
                 ],
-                "urls": [
-                    "type": "array", "items": ["type": "string"],
-                    "description": "http(s) links to send.",
-                ],
                 "device_wait_seconds": [
                     "type": "number",
                     "description": "How long to wait for the device to appear. Default 20, max 120.",
@@ -93,7 +89,7 @@ let tools: [Tool] = [
                         + "Default 60, max 600.",
                 ],
             ],
-            "required": ["device"],
+            "required": ["device", "paths"],
         ],
         handler: { arguments in
             guard let device = arguments["device"] as? String,
@@ -102,7 +98,6 @@ let tools: [Tool] = [
             }
             return try await controller.send(
                 paths: strings(arguments, "paths"),
-                urls: strings(arguments, "urls"),
                 device: device,
                 deviceWait: number(arguments, "device_wait_seconds", default: 20, range: 2...120),
                 timeout: number(arguments, "timeout_seconds", default: 60, range: 1...600))
@@ -169,7 +164,7 @@ let tools: [Tool] = [
 let server = MCPServer(
     name: "airdrop-mcp",
     version: serverVersion,
-    instructions: "Sends files and links from this Mac to nearby Apple devices over AirDrop by driving the system "
+    instructions: "Sends files from this Mac to nearby Apple devices over AirDrop by driving the system "
         + "AirDrop panel, which appears on screen while a tool runs. Typical flow: airdrop_list_devices, then "
         + "airdrop_send. If the result state is 'code_required', ask the user for the code shown on the receiving "
         + "device and call airdrop_submit_code. If it is 'sending', the recipient probably has to tap Accept: "

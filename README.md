@@ -1,6 +1,8 @@
 # airdrop-mcp
 
-An [MCP](https://modelcontextprotocol.io) server for macOS that lets AI agents use AirDrop: list nearby devices, send files and links to one of them, and enter the one-time AirDrop code when the receiving device asks for it.
+![airdrop-mcp](airdrop-mcp.png)
+
+An [MCP](https://modelcontextprotocol.io) server for macOS that lets AI agents use AirDrop: list nearby devices, send files to one of them, and enter the one-time AirDrop code when the receiving device asks for it.
 
 ```
 You:    AirDrop the build log to my iPhone
@@ -8,7 +10,60 @@ Agent:  airdrop_list_devices  → "Sam’s iPhone", "Studio Mac"
         airdrop_send          → completed
 ```
 
-> **Status: early.** The server, the AirDrop panel lifecycle and the MCP surface work on macOS 27.2. Reading the device list, picking a device and entering a code go through Accessibility and have not yet been verified end to end against real devices. Expect rough edges and please open issues with `airdrop_dump_ui` output.
+> **Status: early.** Listing devices and sending files are verified on macOS 27.2. Entering a one-time code is implemented but has not yet been exercised against a real code prompt; if it misbehaves, please open an issue with `airdrop_dump_ui` output.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mahdi-salmanzade/airdrop-mcp/main/install.sh | sh
+```
+
+That downloads the binary to `~/.local/bin/airdrop-mcp` and, if you use Claude Code, registers it. Then do one thing by hand:
+
+**Grant Accessibility.** Open **System Settings > Privacy & Security > Accessibility**, enable the app you run your agent from (Claude, Cursor, Terminal, iTerm, ...) and restart that app.
+
+Now ask your agent: *"List the devices I can AirDrop to."*
+
+Requires macOS 13 or later with Wi-Fi and Bluetooth on.
+
+<details>
+<summary>Other MCP clients (Claude Desktop, Cursor, ...)</summary>
+
+Add this to the client's MCP configuration, using your own home directory:
+
+```json
+{
+  "mcpServers": {
+    "airdrop": { "command": "/Users/you/.local/bin/airdrop-mcp" }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>Build from source</summary>
+
+Needs the Xcode command line tools (`xcode-select --install`).
+
+```sh
+git clone https://github.com/mahdi-salmanzade/airdrop-mcp.git
+cd airdrop-mcp
+swift build -c release
+claude mcp add --scope user airdrop -- "$PWD/.build/release/airdrop-mcp"
+```
+
+</details>
+
+<details>
+<summary>Uninstall</summary>
+
+```sh
+rm ~/.local/bin/airdrop-mcp
+claude mcp remove --scope user airdrop
+```
+
+</details>
 
 ## How it works
 
@@ -29,49 +84,13 @@ Two other routes were tried and rejected:
 - **Apple's private `Sharing.framework`** can browse and send without any UI, but `sharingd` refuses clients that lack the Apple-only `com.apple.private.airdrop.discovery` entitlement.
 - **Open reimplementations of the AirDrop protocol** ([OpenDrop](https://github.com/seemoo-lab/opendrop), [AirDrop-for-Everything](https://github.com/BenItBuhner/AirDrop-for-Everything), and the Android interop projects) work without UI, but they send under a self-signed identity. Receivers then treat the Mac as a stranger: it is invisible in "Contacts Only" mode, never auto-accepted, and none of these projects implement the one-time code exchange. A protocol backend may still be worth adding later for headless Macs.
 
-## Requirements
-
-- macOS 13 or later, with Wi-Fi and Bluetooth on
-- Xcode command line tools (Swift 5.9+) to build
-- Accessibility permission for the app that launches the server
-
-## Install
-
-```sh
-git clone <this repository> airdrop-mcp
-cd airdrop-mcp
-swift build -c release
-```
-
-The binary is `.build/release/airdrop-mcp`. Copy it somewhere stable if you like, for example `/usr/local/bin`.
-
-### Claude Code
-
-```sh
-claude mcp add airdrop -- /absolute/path/to/airdrop-mcp
-```
-
-### Claude Desktop, Cursor and other clients
-
-```json
-{
-  "mcpServers": {
-    "airdrop": { "command": "/absolute/path/to/airdrop-mcp" }
-  }
-}
-```
-
-### Grant Accessibility
-
-Open **System Settings > Privacy & Security > Accessibility** and enable the app that runs the server: Claude, Cursor, Terminal, iTerm, or whichever one launches it. Restart that app afterwards. `airdrop_status` reports whether access is in place and raises the system prompt if it is not.
-
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
 | `airdrop_status` | Reports Accessibility permission, AirDrop availability and the current transfer. |
 | `airdrop_list_devices` | Opens the panel briefly, returns the devices it shows, closes it. Nothing is sent. |
-| `airdrop_send` | Sends `paths` and/or `urls` to `device`. Returns `completed`, `failed`, `cancelled`, `sending` or `code_required`. |
+| `airdrop_send` | Sends the files or folders in `paths` to `device`. Returns `completed`, `failed`, `cancelled`, `sending` or `code_required`. |
 | `airdrop_submit_code` | Types the one-time code shown on the receiving device, then keeps watching the transfer. |
 | `airdrop_transfer_status` | Returns the transfer state, optionally waiting up to `wait_seconds` for it to change. |
 | `airdrop_cancel` | Cancels the transfer and closes the panel. |
@@ -85,10 +104,11 @@ When you send to someone who does not have you in their contacts, their device c
 
 ## Limitations
 
-- Send only. Receiving is handled by macOS as usual.
+- Sending only. Receiving is handled by macOS as usual.
 - The AirDrop panel takes over the screen while a tool runs, so this is for a Mac you are sitting at (or one with a logged-in GUI session), not a headless server.
 - The receiving device must be unlocked and discoverable; the recipient may still have to tap Accept.
-- Final states are read from the sharing callbacks first and from the panel's English status text second. On other system languages a transfer that finished may report `sending` until the panel closes.
+- Send files and folders only; links and text are not supported yet.
+- The result is read from the status the panel shows next to the recipient ("Waiting…", "Sent", "Declined"). Only the English words are recognised, so on other system languages a finished transfer reports `sending` with the raw text in `status_shown`.
 - macOS can change the panel's layout between releases. If devices stop being found, `airdrop_dump_ui` shows what the server sees.
 
 ## Development
@@ -97,6 +117,8 @@ When you send to someone who does not have you in their contacts, their device c
 swift build
 ./scripts/smoke.sh .build/debug/airdrop-mcp   # MCP handshake, tool list, status; sends nothing
 ```
+
+Set `AIRDROP_MCP_DEBUG=1` to log to stderr what the panel shows as a transfer progresses.
 
 Source layout:
 

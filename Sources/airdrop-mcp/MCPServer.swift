@@ -120,6 +120,9 @@ final class MCPServer {
     }
 }
 
+/// Set AIRDROP_MCP_DEBUG=1 to log what the panel shows as a transfer progresses.
+let debugLogging = ProcessInfo.processInfo.environment["AIRDROP_MCP_DEBUG"] != nil
+
 func log(_ message: String) {
     FileHandle.standardError.write(Data("[airdrop-mcp] \(message)\n".utf8))
 }
