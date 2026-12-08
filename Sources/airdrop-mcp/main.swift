@@ -1,6 +1,6 @@
 import AppKit
 
-let serverVersion = "0.1.0"
+let serverVersion = "0.2.0"
 
 if CommandLine.arguments.contains("--version") {
     print("airdrop-mcp \(serverVersion)")
