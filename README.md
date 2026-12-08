@@ -10,7 +10,7 @@ Agent:  airdrop_list_devices  → "Sam’s iPhone", "Studio Mac"
         airdrop_send          → completed
 ```
 
-> **Status: early.** Listing devices is verified on macOS 27.2 with the invisible panel; sending was verified with the panel visible and has not yet been re-run since it became invisible (set `AIRDROP_MCP_SHOW_PANEL=1` if a send misbehaves). Entering a one-time code is implemented but has not yet been exercised against a real code prompt; if it misbehaves, please open an issue with `airdrop_dump_ui` output.
+> **Status: early.** Listing devices and sending files are verified on macOS 27.2 with the invisible panel. Entering a one-time code is implemented but has not yet been exercised against a real code prompt; if it misbehaves, please open an issue with `airdrop_dump_ui` output.
 
 ## Install
 
